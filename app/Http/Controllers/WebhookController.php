@@ -567,9 +567,15 @@ class WebhookController extends Controller
         $path = is_string($media) ? $media : ($media['path'] ?? $media['url'] ?? null);
         if (!$path) return null;
         
-        if (strpos($path, 'http') === 0) return $path;
-        
         $baseUrl = rtrim(Setting::get('gowa_api_url', 'https://wag.nams.my.id'), '/');
+
+        if (strpos($path, 'http') === 0) {
+            if (str_contains($path, 'wag.anam.ch')) {
+                $path = str_replace(['https://wag.anam.ch', 'http://wag.anam.ch'], $baseUrl, $path);
+            }
+            return $path;
+        }
+        
         return $baseUrl . '/' . ltrim($path, '/');
     }
 

@@ -65,7 +65,18 @@
                                 @endif
                                 @if($log->media_url)
                                     @php 
-                                        $fullUrl = \Illuminate\Support\Str::startsWith($log->media_url, ['http://', 'https://']) ? $log->media_url : asset($log->media_url);
+                                        $rawUrl = $log->media_url;
+                                        $activeGateway = rtrim(\App\Models\Setting::get('gowa_api_url', 'https://wag.nams.my.id'), '/');
+                                        $rawUrl = str_replace(['https://wag.anam.ch', 'http://wag.anam.ch'], $activeGateway, $rawUrl);
+                                        $fullUrl = \Illuminate\Support\Str::startsWith($rawUrl, ['http://', 'https://']) ? $rawUrl : asset($rawUrl);
+
+                                        $gatewayHost = parse_url($activeGateway, PHP_URL_HOST);
+                                        $urlHost = parse_url($fullUrl, PHP_URL_HOST);
+                                        if ($gatewayHost && $urlHost && $gatewayHost === $urlHost && !str_contains($fullUrl, 'device_id=')) {
+                                            $deviceId = \App\Models\Setting::get('gowa_device_id', 'crm-session');
+                                            $separator = str_contains($fullUrl, '?') ? '&' : '?';
+                                            $fullUrl .= $separator . 'device_id=' . urlencode($deviceId);
+                                        }
                                     @endphp
                                     <button type="button" class="btn btn-icon btn-bg-light btn-active-color-info btn-sm" 
                                             onclick="window.open('{{ $fullUrl }}', '_blank')" title="Original WA Link">

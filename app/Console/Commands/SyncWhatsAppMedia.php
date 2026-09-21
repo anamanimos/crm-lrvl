@@ -59,9 +59,35 @@ class SyncWhatsAppMedia extends Command
 
                 if (\Illuminate\Support\Str::startsWith($message->media_url, ['http://', 'https://'])) {
                     // Download from Remote URL
-                    $response = Http::get($message->media_url);
+                    $downloadUrl = $message->media_url;
+                    $activeGateway = rtrim(Setting::get('gowa_api_url', 'https://wag.nams.my.id'), '/');
+
+                    if (str_contains($downloadUrl, 'wag.anam.ch')) {
+                        $downloadUrl = str_replace(['https://wag.anam.ch', 'http://wag.anam.ch'], $activeGateway, $downloadUrl);
+                        $message->media_url = $downloadUrl;
+                    }
+
+                    $client = Http::timeout(30);
+                    $activeHost = parse_url($activeGateway, PHP_URL_HOST);
+                    $targetHost = parse_url($downloadUrl, PHP_URL_HOST);
+
+                    if ($activeHost && $targetHost && $activeHost === $targetHost) {
+                        $username = Setting::get('gowa_username', '');
+                        $password = Setting::get('gowa_password', '');
+                        $deviceId = Setting::get('gowa_device_id', 'crm-session');
+
+                        $client = $client->withHeaders(['X-Device-Id' => $deviceId]);
+                        if (!empty($username)) {
+                            $client = $client->withBasicAuth($username, $password);
+                        }
+                    }
+
+                    $response = $client->get($downloadUrl);
                     if (!$response->successful()) {
-                        throw new \Exception("Gagal mengunduh media dari remote: " . $response->status());
+                        if ($response->status() === 404) {
+                            throw new \Exception("File media sudah kedaluwarsa atau tidak ditemukan di server gateway (HTTP 404)");
+                        }
+                        throw new \Exception("Gagal mengunduh media dari remote: HTTP " . $response->status());
                     }
                     $content = $response->body();
                     $contentType = $response->header('Content-Type');
