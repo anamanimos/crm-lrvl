@@ -12,6 +12,7 @@ class WaGateway
     protected $username;
     protected $password;
     protected $deviceId;
+    protected $apiVersion;
 
     public function __construct()
     {
@@ -24,12 +25,78 @@ class WaGateway
         $this->username = Setting::get('gowa_username', '');
         $this->password = Setting::get('gowa_password', '');
         $this->deviceId = Setting::get('gowa_device_id', 'crm-session');
+        $version = strtolower(trim((string) Setting::get('gowa_api_version', 'v9')));
+        $this->apiVersion = ($version === 'v10') ? 'v10' : 'v9';
     }
 
-    protected function getClient()
+    public function getApiVersion(): string
     {
+        return $this->apiVersion;
+    }
+
+    public function isV10(): bool
+    {
+        return $this->apiVersion === 'v10';
+    }
+
+    /**
+     * Defensive parser for list endpoints (compatible with v9 flat array & v10 pagination)
+     */
+    public function extractListItems(array $responseBody): array
+    {
+        $rawResults = $responseBody['results'] ?? $responseBody['data'] ?? [];
+        if (isset($rawResults['data']) && is_array($rawResults['data'])) {
+            return $rawResults['data'];
+        }
+        if (isset($rawResults['items']) && is_array($rawResults['items'])) {
+            return $rawResults['items'];
+        }
+        if (is_array($rawResults) && array_is_list($rawResults)) {
+            return $rawResults;
+        }
+        return [];
+    }
+
+    public function getLoginQr($deviceId = null)
+    {
+        $id = $deviceId ?: $this->deviceId;
+        $endpoint = $this->isV10() ? '/devices/' . $id . '/login' : '/app/login';
+        $response = $this->getClient($id)->get($this->gatewayUrl . $endpoint);
+        $res = $this->handleResponse($response);
+
+        if ($res['success'] && isset($res['data']['results']) && is_array($res['data']['results'])) {
+            $base = rtrim($this->gatewayUrl, '/');
+            foreach (['qr_link', 'qr'] as $key) {
+                if (!empty($res['data']['results'][$key]) && is_string($res['data']['results'][$key])) {
+                    $val = $res['data']['results'][$key];
+                    if (preg_match('#^https?://[^/]+(/.*)$#i', $val, $m)) {
+                        $res['data']['results'][$key] = $base . $m[1];
+                    }
+                }
+            }
+        }
+
+        return $res;
+    }
+
+    public function getLoginPairingCode($phone, $deviceId = null)
+    {
+        $id = $deviceId ?: $this->deviceId;
+        $endpoint = $this->isV10() ? '/devices/' . $id . '/login/code' : '/app/login-with-code';
+        return $this->postWithDevice($id, $endpoint, ['phone' => $this->formatPhone($phone)]);
+    }
+
+    public function reconnectDevice($deviceId = null)
+    {
+        $id = $deviceId ?: $this->deviceId;
+        return $this->postWithDevice($id, '/devices/' . $id . '/reconnect', []);
+    }
+
+    protected function getClient($targetDeviceId = null)
+    {
+        $device = $targetDeviceId ?: $this->deviceId;
         $client = Http::withHeaders([
-            'X-Device-Id' => $this->deviceId,
+            'X-Device-Id' => $device,
             'Accept' => 'application/json',
         ]);
 
@@ -38,6 +105,34 @@ class WaGateway
         }
 
         return $client;
+    }
+
+    public function getDevices()
+    {
+        $client = Http::withHeaders([
+            'Accept' => 'application/json',
+        ]);
+
+        if (!empty($this->username)) {
+            $client->withBasicAuth($this->username, $this->password);
+        }
+
+        $response = $client->get($this->gatewayUrl . '/devices');
+        return $this->handleResponse($response);
+    }
+
+    public function sendMessageFromDevice($deviceId, $to, $message, $replyMessageId = null)
+    {
+        $data = [
+            'phone' => $this->prepareJid($to),
+            'message' => $message
+        ];
+
+        if ($replyMessageId) {
+            $data['reply_message_id'] = $replyMessageId;
+        }
+
+        return $this->postWithDevice($deviceId, '/send/message', $data);
     }
 
     public function sendMessage($to, $message, $replyMessageId = null)
@@ -178,6 +273,12 @@ class WaGateway
     protected function post($endpoint, $data = [])
     {
         $response = $this->getClient()->post($this->gatewayUrl . $endpoint, $data);
+        return $this->handleResponse($response);
+    }
+
+    protected function postWithDevice($deviceId, $endpoint, $data = [])
+    {
+        $response = $this->getClient($deviceId)->post($this->gatewayUrl . $endpoint, $data);
         return $this->handleResponse($response);
     }
 

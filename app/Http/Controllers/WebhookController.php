@@ -230,6 +230,12 @@ class WebhookController extends Controller
                     }
                     $customerId = $customer->id;
                     $customer->update(['last_chat_at' => now()]);
+
+                    if (Setting::get('chatbot_pause_on_human_reply', '1') === '1') {
+                        \App\Models\ChatbotSession::where('customer_id', $customer->id)
+                            ->where('is_active', true)
+                            ->update(['is_active' => false]);
+                    }
                 }
             } else {
                 // Incoming message from customer: customer is the sender ($from)
@@ -369,8 +375,22 @@ class WebhookController extends Controller
             'created_at' => now(),
         ]);
 
-        // 8. Auto Reply (only for individual incoming messages)
-        if (!$isGroup && !$fromMe && $customer && Setting::get('auto_reply_enabled') == '1') {
+        // 8. AI Chatbot
+        $chatbotHandled = false;
+        $deviceId = $data['device_id'] ?? ($data['payload']['device_id'] ?? null) ?? Setting::get('gowa_paired_jid', Setting::get('gowa_device_id', 'crm-session'));
+        $deviceJid = $data['device_jid'] ?? ($data['payload']['device_jid'] ?? null) ?? ($data['to'] ?? null);
+        if (!$isGroup && !$fromMe && $customer && !empty($content)) {
+            $chatbotService = app(\App\Services\ChatbotService::class);
+            if ($chatbotService->shouldHandle($customer, $deviceId, $content)) {
+                $reply = $chatbotService->processIncoming($customer, $content, $deviceId);
+                if (!empty($reply)) {
+                    $chatbotHandled = true;
+                }
+            }
+        }
+
+        // 9. Auto Reply (only for individual incoming messages if chatbot did not handle)
+        if (!$chatbotHandled && !$isGroup && !$fromMe && $customer && Setting::get('auto_reply_enabled') == '1') {
             $this->checkAutoReply($customer, $content);
         }
     }

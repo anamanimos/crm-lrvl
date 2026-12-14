@@ -32,7 +32,22 @@ class SettingController extends Controller
             $subsection = 'koneksi';
         }
 
-        $data = compact('settings', 'section', 'sections', 'subsection');
+        $gowaDevices = [];
+        $aiModels = [];
+        if ($section == 'ai' || ($section == 'whatsapp' && $subsection == 'chatbot')) {
+            $aiModels = \App\Models\AiModel::orderBy('created_at', 'desc')->get();
+            try {
+                $gw = app(\App\Services\WaGateway::class);
+                $res = $gw->getDevices();
+                if ($res['success']) {
+                    $gowaDevices = $gw->extractListItems($res['data'] ?? []);
+                }
+            } catch (\Exception $e) {
+                \Illuminate\Support\Facades\Log::warning('Failed fetching Gowa devices: ' . $e->getMessage());
+            }
+        }
+
+        $data = compact('settings', 'section', 'sections', 'subsection', 'gowaDevices', 'aiModels');
 
         if ($section == 'whatsapp' && $subsection == 'webhook') {
             $query = \App\Models\WebhookLog::query();
@@ -164,6 +179,11 @@ class SettingController extends Controller
         }
         if ($section == 'backup' && !$request->has('backup_enabled')) {
             $settings['backup_enabled'] = '0';
+        }
+        if ($section == 'ai' || ($section == 'whatsapp' && $request->input('subsection') == 'chatbot')) {
+            if (!$request->has('chatbot_enabled')) $settings['chatbot_enabled'] = '0';
+            if (!$request->has('chatbot_pause_on_human_reply')) $settings['chatbot_pause_on_human_reply'] = '0';
+            if (!$request->has('chatbot_devices')) $settings['chatbot_devices'] = [];
         }
 
         foreach ($settings as $key => $value) {
@@ -611,8 +631,9 @@ class SettingController extends Controller
         $deviceId = Setting::get('gowa_device_id', 'crm-session');
         // Ensure device slot exists
         $this->waRequest('/devices', 'POST', ['device_id' => $deviceId]);
-        // Get QR
-        $response = $this->waRequest('/app/login');
+        // Get QR (Dual-Mode v9 & v10)
+        $gw = app(\App\Services\WaGateway::class);
+        $response = $gw->getLoginQr($deviceId);
         
         if ($response['success'] && isset($response['data']['results']['qr_link'])) {
             return response()->json(['success' => true, 'data' => $response['data']['results']]);
@@ -746,5 +767,32 @@ class SettingController extends Controller
         } catch (\Exception $e) {
             return response()->json(['success' => false, 'message' => 'Error: ' . $e->getMessage()]);
         }
+    }
+
+    public function testChatbot(Request $request)
+    {
+        $testMsg = $request->input('message', 'Halo min, saya Budi mau bikin kemeja kantor 50 pcs desain sudah ada, kira-kira berapa ya?');
+        $provider = $request->input('chatbot_provider');
+        $apiKey = $request->input('chatbot_api_key');
+        $model = $request->input('chatbot_model');
+        $baseUrl = $request->input('chatbot_base_url');
+        $cfAccountId = $request->input('chatbot_cf_account_id');
+
+        $aiModelId = $request->input('chatbot_ai_model_id');
+        if ($aiModelId) {
+            $aiModel = \App\Models\AiModel::find($aiModelId);
+            if ($aiModel) {
+                $provider = $aiModel->provider;
+                $apiKey = $aiModel->api_key;
+                $model = $aiModel->model;
+                $baseUrl = $aiModel->base_url;
+                $cfAccountId = $aiModel->cf_account_id;
+            }
+        }
+
+        $chatbotService = app(\App\Services\ChatbotService::class);
+        $result = $chatbotService->testSimulation($testMsg, $provider, $apiKey, $model, $baseUrl, $cfAccountId);
+
+        return response()->json($result);
     }
 }
