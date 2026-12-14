@@ -5,11 +5,20 @@
                 <div class="card-title"><h2>Pengaturan Gateway</h2></div>
             </div>
             <div class="card-body pt-0">
-                <div class="mb-5 mt-5 fv-row">
-                    <label class="form-label fw-bold">API URL</label>
-                    <input type="text" name="gowa_api_url" class="form-control" 
-                           placeholder="https://wag.nams.my.id" 
-                           value="{{ $settings['gowa_api_url'] ?? 'https://wag.nams.my.id' }}">
+                <div class="row mt-5">
+                    <div class="col-md-8 mb-5 fv-row">
+                        <label class="form-label fw-bold">API URL</label>
+                        <input type="text" name="gowa_api_url" class="form-control" 
+                               placeholder="https://wag.nams.my.id" 
+                               value="{{ $settings['gowa_api_url'] ?? 'https://wag.nams.my.id' }}">
+                    </div>
+                    <div class="col-md-4 mb-5 fv-row">
+                        <label class="form-label fw-bold">API Version</label>
+                        <select name="gowa_api_version" class="form-select">
+                            <option value="v9" {{ ($settings['gowa_api_version'] ?? 'v9') === 'v9' ? 'selected' : '' }}>v9 (Legacy /app)</option>
+                            <option value="v10" {{ ($settings['gowa_api_version'] ?? 'v9') === 'v10' ? 'selected' : '' }}>v10 (/devices)</option>
+                        </select>
+                    </div>
                 </div>
                 <div class="row">
                     <div class="col-md-6 mb-5 fv-row">
