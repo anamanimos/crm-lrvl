@@ -7,7 +7,7 @@ use Illuminate\Support\Facades\DB;
 
 class PurgeCrossDeviceMessages extends Command
 {
-    protected $signature = 'wa:purge-cross-device {--dry-run} {--days=}';
+    protected $signature = 'wa:purge-cross-device {--dry-run} {--days=} {--use-logs}';
 
     protected $description = 'Hapus pesan masuk yang tersimpan dari device/sesi WA lain (lintas device)';
 
@@ -32,8 +32,20 @@ class PurgeCrossDeviceMessages extends Command
             return 1;
         }
 
-        // Device values that carry digits are real JIDs (e.g. 628xx@s.whatsapp.net);
-        // anything else is a placeholder and cannot be trusted as "ours".
+        $this->line('Device yang dianggap milik CRM: ' . implode(', ', $keep));
+
+        if ($this->option('use-logs')) {
+            return $this->purgeUsingWebhookLogs($keep);
+        }
+
+        return $this->purgeUsingDeviceColumn($keep);
+    }
+
+    /**
+     * New messages (post-migration): device_id column is populated directly.
+     */
+    protected function purgeUsingDeviceColumn(array $keep): int
+    {
         $query = DB::table('messages')
             ->where('direction', 'in')
             ->whereNotNull('device_id')
@@ -48,12 +60,58 @@ class PurgeCrossDeviceMessages extends Command
 
         if ($this->option('dry-run')) {
             $this->info("Dry-run: {$count} pesan lintas device akan dihapus.");
-            $this->line('Device yang dianggap milik CRM: ' . implode(', ', $keep));
             return 0;
         }
 
         $deleted = $query->delete();
         $this->info("Berhasil menghapus {$deleted} pesan lintas device.");
+
+        return 0;
+    }
+
+    /**
+     * Legacy messages (pre-migration): join to webhook_logs payload by wa_message_id
+     * and delete those whose original webhook device_id was not ours.
+     */
+    protected function purgeUsingWebhookLogs(array $keep): int
+    {
+        $normalizedDeviceExpr = "LOWER(REGEXP_REPLACE(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(w.payload, '$.device_id')), ''), '[^a-zA-Z0-9]', ''))";
+
+        $placeholders = implode(',', array_fill(0, count($keep), '?'));
+
+        $query = DB::table('messages as m')
+            ->join('webhook_logs as w', 'm.wa_message_id', '=', 'w.message_id')
+            ->where('m.direction', 'in')
+            ->whereNotNull(DB::raw("JSON_EXTRACT(w.payload, '$.device_id')"))
+            ->whereRaw("$normalizedDeviceExpr NOT IN ($placeholders)", $keep);
+
+        if ($this->option('days')) {
+            $query->where('m.created_at', '>=', now()->subDays((int) $this->option('days')));
+        }
+
+        $count = $query->count();
+
+        if ($this->option('dry-run')) {
+            $this->info("Dry-run (via webhook_logs): {$count} pesan lintas device akan dihapus.");
+
+            // Show device distribution for transparency
+            $dist = DB::table('webhook_logs as w')
+                ->join('messages as m', 'm.wa_message_id', '=', 'w.message_id')
+                ->where('m.direction', 'in')
+                ->selectRaw("JSON_UNQUOTE(JSON_EXTRACT(w.payload, '$.device_id')) as device, COUNT(DISTINCT m.id) as cnt")
+                ->groupBy('device')
+                ->orderByDesc('cnt')
+                ->limit(15)
+                ->get();
+
+            $this->table(['device_id', 'pesan tersimpan'], $dist->map(fn ($r) => [$r->device ?? '(null)', $r->cnt])->toArray());
+
+            return 0;
+        }
+
+        $ids = $query->pluck('m.id')->all();
+        $deleted = DB::table('messages')->whereIn('id', $ids)->delete();
+        $this->info("Berhasil menghapus {$deleted} pesan lintas device (via webhook_logs).");
 
         return 0;
     }
