@@ -82,13 +82,38 @@ class WebhookController extends Controller
         // --- DEVICE ID FILTERING ---
         $incomingDevice = $input['device_id'] ?? ($input['payload']['device_id'] ?? null);
         $inputDeviceJid = $input['device_jid'] ?? ($input['payload']['device_jid'] ?? null) ?? ($input['to'] ?? null);
-        $pairedJid = Setting::get('gowa_paired_jid');
+        $pairedJid = trim((string) Setting::get('gowa_paired_jid', ''));
         $strictDeviceFilter = Setting::get('gowa_strict_device_filter', '1');
-        $defaultDeviceId = Setting::get('gowa_device_id', 'crm-session');
+        $defaultDeviceId = trim((string) Setting::get('gowa_device_id', 'crm-session'));
 
-        if ($incomingDevice && !empty($pairedJid) && $strictDeviceFilter === '1') {
-            $log->update(['error_message' => 'Ignored cross-device traffic: ' . $incomingDevice]);
-            return response()->json(['success' => true, 'message' => 'Ignored cross-device traffic']);
+        $normalizeDevice = function ($value) {
+            return strtolower(preg_replace('/[^a-z0-9]/i', '', (string) $value));
+        };
+
+        if ($incomingDevice && $strictDeviceFilter === '1') {
+            $cleanIncoming = $normalizeDevice($incomingDevice);
+            $cleanPaired = $normalizeDevice($pairedJid);
+            $cleanDefault = $normalizeDevice($defaultDeviceId);
+
+            // A pairing value is usable only if it actually looks like a device JID
+            // (contains digits) - 'crm-session' etc. are placeholders, not real devices.
+            $pairedIsUsable = !empty($cleanPaired) && preg_match('/\d/', $pairedJid);
+            $defaultIsUsable = !empty($cleanDefault) && preg_match('/\d/', $defaultDeviceId);
+
+            $isMine = ($pairedIsUsable && $cleanIncoming === $cleanPaired)
+                || ($defaultIsUsable && $cleanIncoming === $cleanDefault);
+
+            // Auto-bind: if we have no usable pairing yet, learn from this device.
+            if (!$isMine && !$pairedIsUsable && !$defaultIsUsable) {
+                Setting::set('gowa_paired_jid', $incomingDevice);
+                $pairedJid = $incomingDevice;
+                $isMine = true;
+            }
+
+            if (!$isMine) {
+                $log->update(['error_message' => 'Ignored cross-device traffic: ' . $incomingDevice]);
+                return response()->json(['success' => true, 'message' => 'Ignored cross-device traffic']);
+            }
         }
 
         // --- EVENT ROUTING ---

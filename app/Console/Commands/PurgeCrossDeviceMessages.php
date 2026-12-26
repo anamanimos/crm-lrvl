@@ -16,20 +16,29 @@ class PurgeCrossDeviceMessages extends Command
         $pairedJid = trim((string) \App\Models\Setting::get('gowa_paired_jid', ''));
         $defaultDeviceId = trim((string) \App\Models\Setting::get('gowa_device_id', 'crm-session'));
 
-        if (empty($pairedJid)) {
-            $this->error('gowa_paired_jid belum tersimpan. Pairing dulu atau set manual di settings.');
+        $normalize = fn ($v) => strtolower(preg_replace('/[^a-z0-9]/i', '', (string) $v));
+
+        $keep = [];
+        // Only values that look like a real device JID (contain digits) count.
+        foreach ([$pairedJid, $defaultDeviceId] as $candidate) {
+            if (!empty($candidate) && preg_match('/\d/', $candidate)) {
+                $keep[] = $normalize($candidate);
+            }
+        }
+        $keep = array_values(array_unique(array_filter($keep)));
+
+        if (empty($keep)) {
+            $this->error('Tidak ada device JID valid di settings (gowa_paired_jid / gowa_device_id). Set dulu nomor yang terpasang.');
             return 1;
         }
 
-        $normalize = fn ($v) => strtolower(preg_replace('/[^a-z0-9]/i', '', (string) $v));
-        $keep = array_values(array_unique(array_filter([$normalize($pairedJid), $normalize($defaultDeviceId)])));
-
+        // Device values that carry digits are real JIDs (e.g. 628xx@s.whatsapp.net);
+        // anything else is a placeholder and cannot be trusted as "ours".
         $query = DB::table('messages')
             ->where('direction', 'in')
             ->whereNotNull('device_id')
-            ->where('device_id', '!=', '');
-
-        $query->whereNotIn(DB::raw("LOWER(REGEXP_REPLACE(device_id, '[^a-zA-Z0-9]', '', 'g'))"), $keep);
+            ->where('device_id', 'REGEXP', '[0-9]')
+            ->whereNotIn(DB::raw("LOWER(REGEXP_REPLACE(device_id, '[^a-zA-Z0-9]', '', 'g'))"), $keep);
 
         if ($this->option('days')) {
             $query->where('created_at', '>=', now()->subDays((int) $this->option('days')));
@@ -39,6 +48,7 @@ class PurgeCrossDeviceMessages extends Command
 
         if ($this->option('dry-run')) {
             $this->info("Dry-run: {$count} pesan lintas device akan dihapus.");
+            $this->line('Device yang dianggap milik CRM: ' . implode(', ', $keep));
             return 0;
         }
 
