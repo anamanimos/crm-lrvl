@@ -22,6 +22,22 @@
                 </div>
                 <div class="row">
                     <div class="col-md-6 mb-5 fv-row">
+                        <label class="form-label fw-bold">Device ID</label>
+                        <input type="text" name="gowa_device_id" class="form-control"
+                               placeholder="crm-session"
+                               value="{{ $settings['gowa_device_id'] ?? 'crm-session' }}">
+                        <div class="form-text">ID device di gateway (mis. crm-session / erp-damaijaya).</div>
+                    </div>
+                    <div class="col-md-6 mb-5 fv-row">
+                        <label class="form-label fw-bold">No. WhatsApp Bisnis (Paired JID)</label>
+                        <input type="text" name="gowa_paired_jid" class="form-control"
+                               placeholder="628xxxxxxxxxx@s.whatsapp.net"
+                               value="{{ $settings['gowa_paired_jid'] ?? '' }}">
+                        <div class="form-text">Nomor WA yang terpasang ke CRM. Hanya webhook dari nomor ini yang diproses (filter lintas device).</div>
+                    </div>
+                </div>
+                <div class="row">
+                    <div class="col-md-6 mb-5 fv-row">
                         <label class="form-label fw-bold">Username</label>
                         <input type="text" name="gowa_username" class="form-control" 
                                placeholder="Username admin Go-WA"
