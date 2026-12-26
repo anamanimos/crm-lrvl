@@ -124,7 +124,7 @@ class CustomerController extends Controller
         }
 
         $customers = $query->paginate($perPage)->withQueryString();
-        $labels = Label::withCount('customers')->get();
+        $labels = Label::whereNotNull('wa_label_id')->withCount('customers')->orderBy('order_index', 'asc')->orderBy('name', 'asc')->get();
 
         $sources = ChatSourceRule::pluck('source_name')
             ->concat(['TikTok', 'Instagram', 'Website', 'Referral', 'Direct Chat – Belum Ditanya'])
@@ -153,7 +153,7 @@ class CustomerController extends Controller
 
     public function create()
     {
-        $labels = Label::all();
+        $labels = Label::whereNotNull('wa_label_id')->orderBy('order_index', 'asc')->orderBy('name', 'asc')->get();
         $users = User::whereIn('role', ['superadmin', 'admin', 'cs', 'sales'])->get();
         $companies = Company::all();
         $sources = \App\Models\ChatSourceRule::pluck('source_name')
@@ -224,7 +224,7 @@ class CustomerController extends Controller
     public function edit($id)
     {
         $customer = Customer::with('labels')->findOrFail($id);
-        $labels = Label::all();
+        $labels = Label::whereNotNull('wa_label_id')->orderBy('order_index', 'asc')->orderBy('name', 'asc')->get();
         $users = User::whereIn('role', ['superadmin', 'admin', 'cs', 'sales'])->get();
         $companies = Company::all();
         $sources = \App\Models\ChatSourceRule::pluck('source_name')
@@ -313,7 +313,7 @@ class CustomerController extends Controller
             $q->latest()->limit(50);
         }])->findOrFail($id);
 
-        $labels = Label::all();
+        $labels = Label::whereNotNull('wa_label_id')->orderBy('order_index', 'asc')->orderBy('name', 'asc')->get();
 
         return view('customers.show', compact('customer', 'labels'));
     }

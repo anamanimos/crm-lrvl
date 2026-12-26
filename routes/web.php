@@ -94,15 +94,9 @@ Route::middleware(['auth'])->group(function () {
         Route::get('/reports/daily', [ReportController::class, 'daily'])->name('reports.daily');
         Route::get('/reports/daily/agent/{id}', [ReportController::class, 'agentDetail'])->name('reports.daily.agent');
 
-        // Labels
+        // Labels (synced from WhatsApp Business API)
         Route::get('/labels', [LabelController::class, 'index'])->name('labels.index');
-        Route::get('/labels/create', [LabelController::class, 'create'])->name('labels.create');
-        Route::get('/labels/edit/{id}', [LabelController::class, 'edit'])->name('labels.edit');
-        Route::post('/labels/store', [LabelController::class, 'store'])->name('labels.store');
-        Route::post('/labels/update/{id}', [LabelController::class, 'update'])->name('labels.update');
-        Route::post('/labels/delete/{id}', [LabelController::class, 'destroy'])->name('labels.delete');
-        Route::post('/labels/toggle-status/{id}', [LabelController::class, 'toggle_status'])->name('labels.toggle-status');
-        Route::match(['get', 'post'], '/labels/reset', [LabelController::class, 'reset'])->name('labels.reset');
+        Route::post('/labels/sync', [LabelController::class, 'sync'])->name('labels.sync');
 
         // Templates
         Route::get('/templates', [\App\Http\Controllers\TemplateController::class, 'index'])->name('templates.index');
@@ -169,6 +163,27 @@ Route::middleware(['auth'])->group(function () {
         Route::match(['GET', 'POST'], '/sync-unknown', [\App\Http\Controllers\ChatSourceRuleController::class, 'syncUnknown'])->name('sync-unknown');
     });
 
+    // AI Models / Assistant Management (Must be before settings wildcard route)
+    Route::prefix('settings/ai')->name('settings.ai.')->group(function() {
+        Route::post('/store', [\App\Http\Controllers\AiModelController::class, 'store'])->name('store');
+        Route::post('/{id}/update', [\App\Http\Controllers\AiModelController::class, 'update'])->name('update');
+        Route::delete('/{id}', [\App\Http\Controllers\AiModelController::class, 'destroy'])->name('destroy');
+        Route::post('/{id}/delete', [\App\Http\Controllers\AiModelController::class, 'destroy'])->name('delete');
+        Route::post('/{id}/toggle-status', [\App\Http\Controllers\AiModelController::class, 'toggleStatus'])->name('toggle-status');
+        Route::post('/test', [\App\Http\Controllers\AiModelController::class, 'testConnection'])->name('test');
+        Route::post('/fetch-models', [\App\Http\Controllers\AiModelController::class, 'fetchModels'])->name('fetch-models');
+    });
+
+    // Chatbot Testing / Simulator (WA Simulation)
+    Route::prefix('chatbot/simulator')->name('chatbot.simulator.')->group(function () {
+        Route::get('/', [\App\Http\Controllers\ChatbotSimulatorController::class, 'index'])->name('index');
+        Route::post('/sessions/create', [\App\Http\Controllers\ChatbotSimulatorController::class, 'createSession'])->name('sessions.create');
+        Route::post('/sessions/{sessionId}/send', [\App\Http\Controllers\ChatbotSimulatorController::class, 'sendMessage'])->name('sessions.send');
+        Route::post('/sessions/{sessionId}/reset', [\App\Http\Controllers\ChatbotSimulatorController::class, 'resetSession'])->name('sessions.reset');
+        Route::delete('/sessions/{sessionId}', [\App\Http\Controllers\ChatbotSimulatorController::class, 'deleteSession'])->name('sessions.delete');
+        Route::post('/sessions/{sessionId}/delete', [\App\Http\Controllers\ChatbotSimulatorController::class, 'deleteSession'])->name('sessions.delete.post');
+    });
+
     // Settings (No /admin prefix)
     Route::name('settings.')->group(function() {
         Route::get('/settings/test/erp', [SettingController::class, 'testErp'])->name('test.erp');
@@ -186,6 +201,7 @@ Route::middleware(['auth'])->group(function () {
         Route::post('/settings/test/delete-minio', [SettingController::class, 'testDeleteMinio'])->name('test.delete-minio');
         Route::post('/settings/whatsapp/storage_sync/start', [SettingController::class, 'startStorageSync'])->name('whatsapp.storage_sync.start');
         Route::post('/settings/backup/test', [SettingController::class, 'testBackup'])->name('backup.test');
+        Route::post('/settings/chatbot/test', [SettingController::class, 'testChatbot'])->name('chatbot.test');
 
         Route::get('/settings', [SettingController::class, 'index'])->name('index');
         Route::get('/settings/{section}/{subsection?}', [SettingController::class, 'index'])->name('section');
@@ -222,6 +238,8 @@ Route::middleware(['auth'])->group(function () {
         Route::get('/check_whatsapp', [\App\Http\Controllers\ChatController::class, 'checkWhatsApp'])->name('check_whatsapp');
         Route::post('/refresh_avatar', [\App\Http\Controllers\ChatController::class, 'refreshAvatar'])->name('refresh_avatar');
         Route::post('/start_new_chat', [\App\Http\Controllers\ChatController::class, 'startNewChat'])->name('start_new_chat');
+        Route::post('/toggle_bot/{customerId}', [\App\Http\Controllers\ChatController::class, 'toggleBotStatus'])->name('toggle_bot');
+        Route::get('/bot_status/{customerId}', [\App\Http\Controllers\ChatController::class, 'getBotStatus'])->name('bot_status');
     });
 });
 

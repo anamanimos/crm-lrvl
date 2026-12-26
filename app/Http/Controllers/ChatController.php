@@ -39,7 +39,7 @@ class ChatController extends Controller
             $selected_customer = Customer::where('wa_number', 'like', "%$phone_query%")->first();
         }
 
-        $labels = Label::all();
+        $labels = Label::whereNotNull('wa_label_id')->orderBy('order_index', 'asc')->orderBy('name', 'asc')->get();
         $deal_stages = DealStage::orderBy('sort_order')->get();
         $agents = User::whereHas('dbRole', function($q) {
             $q->whereIn('slug', ['superadmin', 'admin', 'cs', 'sales']);

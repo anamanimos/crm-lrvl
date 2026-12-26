@@ -4,74 +4,90 @@ namespace App\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Models\Label;
+use App\Services\WaGateway;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 
 class LabelController extends Controller
 {
     public function index()
     {
-        $labels = Label::withCount('customers')->orderBy('order_index', 'asc')->orderBy('name', 'asc')->get();
+        $labels = Label::whereNotNull('wa_label_id')
+            ->withCount('customers')
+            ->orderBy('order_index', 'asc')
+            ->orderBy('name', 'asc')
+            ->get();
+
         return view('labels.index', compact('labels'));
     }
 
-    public function create()
-    {
-        return redirect()->route('admin.labels.index')->with('info', 'Label dikelola dan disinkronisasikan otomatis dari WhatsApp Business.');
-    }
-
-    public function edit($id)
-    {
-        $label = Label::findOrFail($id);
-        return redirect()->route('admin.labels.index')->with('info', 'Label dikelola dan disinkronisasikan otomatis dari WhatsApp Business.');
-    }
-
-    public function store(Request $request)
-    {
-        return redirect()->route('admin.labels.index')->with('info', 'Label dikelola dan disinkronisasikan otomatis dari WhatsApp Business.');
-    }
-
-    public function update(Request $request, $id)
-    {
-        $request->validate([
-            'name' => 'required|string|max:255',
-            'color' => 'nullable|string|max:20',
-        ]);
-
-        $label = Label::findOrFail($id);
-        $label->update($request->all());
-
-        return redirect()->route('admin.labels.index')->with('success', 'Label berhasil diperbarui');
-    }
-
-    public function destroy($id)
-    {
-        $label = Label::findOrFail($id);
-        $label->delete();
-
-        return response()->json(['success' => true, 'message' => 'Label berhasil dihapus']);
-    }
-
-    public function toggle_status($id)
-    {
-        $label = Label::findOrFail($id);
-        $label->is_active = !$label->is_active;
-        $label->save();
-
-        return response()->json(['success' => true]);
-    }
-
-    public function reset(Request $request)
+    public function sync(Request $request, WaGateway $waGateway)
     {
         try {
-            \Illuminate\Support\Facades\DB::statement('SET FOREIGN_KEY_CHECKS=0;');
-            \Illuminate\Support\Facades\DB::table('customer_labels')->delete();
-            Label::query()->delete();
-            \Illuminate\Support\Facades\DB::statement('SET FOREIGN_KEY_CHECKS=1;');
+            $res = $waGateway->getLabels();
 
-            return redirect()->route('admin.labels.index')->with('success', 'Semua data label berhasil dikosongkan. Label baru akan otomatis terpetakan saat ada aktivitas label di WhatsApp.');
+            if (!($res['success'] ?? false)) {
+                $msg = $res['data']['message'] ?? $res['error'] ?? 'Gagal mengambil daftar label dari WhatsApp API.';
+                return redirect()->route('admin.labels.index')->with('error', $msg);
+            }
+
+            $items = $waGateway->extractListItems($res['data'] ?? []);
+            $syncedWaIds = [];
+
+            foreach ($items as $item) {
+                if (!is_array($item)) {
+                    continue;
+                }
+
+                $waLabelId = $item['id'] ?? $item['label_id'] ?? null;
+                if (!$waLabelId) {
+                    continue;
+                }
+
+                $waLabelId = (string) $waLabelId;
+                $syncedWaIds[] = $waLabelId;
+
+                $name = $item['name'] ?? ('Label #' . $waLabelId);
+                $color = Label::colorFromIndex($item['color'] ?? null);
+                $orderIndex = (int) ($item['order_index'] ?? 0);
+                $predefinedId = isset($item['predefined_id']) ? (string) $item['predefined_id'] : null;
+
+                Label::updateOrCreate(
+                    ['wa_label_id' => $waLabelId],
+                    [
+                        'name' => $name,
+                        'color' => $color,
+                        'is_active' => (bool) ($item['is_active'] ?? true),
+                        'order_index' => $orderIndex,
+                        'predefined_id' => $predefinedId,
+                    ]
+                );
+            }
+
+            // Purge stale/local-only labels that are no longer on WhatsApp Business
+            $staleQuery = Label::where(function ($q) use ($syncedWaIds) {
+                $q->whereNull('wa_label_id');
+                if (!empty($syncedWaIds)) {
+                    $q->orWhereNotIn('wa_label_id', $syncedWaIds);
+                }
+            });
+
+            $staleLabels = $staleQuery->get();
+            foreach ($staleLabels as $stale) {
+                $stale->customers()->detach();
+                $stale->delete();
+            }
+
+            $syncedCount = count($syncedWaIds);
+            $purgedCount = $staleLabels->count();
+
+            return redirect()->route('admin.labels.index')->with(
+                'success',
+                "Sinkronisasi selesai: {$syncedCount} label WhatsApp tersinkron, {$purgedCount} label lokal/usang dihapus."
+            );
         } catch (\Throwable $e) {
-            \Illuminate\Support\Facades\Log::error('Gagal mereset label: ' . $e->getMessage());
-            return redirect()->route('admin.labels.index')->with('error', 'Gagal mengosongkan label: ' . $e->getMessage());
+            Log::error('Gagal sinkronisasi label WhatsApp: ' . $e->getMessage());
+            return redirect()->route('admin.labels.index')->with('error', 'Gagal sinkronisasi label: ' . $e->getMessage());
         }
     }
 }

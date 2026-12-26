@@ -310,6 +310,11 @@ class WaGateway
         ]);
     }
 
+    public function getLabels()
+    {
+        return $this->get('/labels');
+    }
+
     public function setChatLabel($phone, $waLabelId, $labeled = true)
     {
         return $this->post('/chat/' . $this->prepareJid($phone) . '/label', [
