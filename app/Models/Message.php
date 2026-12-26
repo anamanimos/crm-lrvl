@@ -12,8 +12,7 @@ class Message extends Model
         'direction', 'sender_type', 'user_id', 'is_external_reply', 'content',
         'media_url', 'media_path', 'media_local_path', 'media_meta',
         'media_status', 'media_attempts', 'media_last_error', 'media_started_at',
-        'media_uploaded_at', 'media_log', 'status', 'is_deleted', 'is_edited',
-        'device_id', 'is_cross_device'
+        'media_uploaded_at', 'media_log', 'status', 'is_deleted', 'is_edited'
     ];
 
     protected $appends = ['created_at_ts'];

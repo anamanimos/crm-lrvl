@@ -87,21 +87,8 @@ class WebhookController extends Controller
         $defaultDeviceId = Setting::get('gowa_device_id', 'crm-session');
 
         if ($incomingDevice && !empty($pairedJid) && $strictDeviceFilter === '1') {
-            // Normalized comparison: strip non-alphanumeric so both numeric JIDs (v9) and
-            // string device IDs (v10) compare correctly (avoids "" === "" false match).
-            $normalize = function ($value) {
-                return strtolower(preg_replace('/[^a-z0-9]/i', '', (string) $value));
-            };
-
-            $cleanIncoming = $normalize($incomingDevice);
-            $cleanPaired = $normalize($pairedJid);
-            $cleanDefault = $normalize($defaultDeviceId);
-
-            $matchesDefault = !empty($cleanDefault) && $cleanIncoming === $cleanDefault;
-            if ($cleanIncoming !== $cleanPaired && !$matchesDefault) {
-                $log->update(['error_message' => 'Ignored cross-device traffic: ' . $incomingDevice]);
-                return response()->json(['success' => true, 'message' => 'Ignored cross-device traffic']);
-            }
+            $log->update(['error_message' => 'Ignored cross-device traffic: ' . $incomingDevice]);
+            return response()->json(['success' => true, 'message' => 'Ignored cross-device traffic']);
         }
 
         // --- EVENT ROUTING ---
@@ -365,28 +352,10 @@ class WebhookController extends Controller
             if ($ts > 0) $waTimestamp = $ts;
         }
 
-        // 8. Save Message (tag cross-device traffic so it can be hidden from /chat)
-        $defaultDeviceId = Setting::get('gowa_device_id', 'crm-session');
-        $incomingDevice = $data['device_id'] ?? ($data['payload']['device_id'] ?? null);
-        $pairedJid = Setting::get('gowa_paired_jid');
-
-        $normalizeDevice = function ($value) {
-            return strtolower(preg_replace('/[^a-z0-9]/i', '', (string) $value));
-        };
-
-        $isCrossDevice = false;
-        if ($incomingDevice && !empty($pairedJid)) {
-            $cleanIncoming = $normalizeDevice($incomingDevice);
-            $cleanPaired = $normalizeDevice($pairedJid);
-            $cleanDefault = $normalizeDevice($defaultDeviceId);
-            $isCrossDevice = ($cleanIncoming !== $cleanPaired) && (!empty($cleanDefault) && $cleanIncoming !== $cleanDefault);
-        }
-
+        // 8. Save Message
         Message::create([
             'customer_id' => $customerId,
             'wa_group_id' => $waGroupId,
-            'device_id' => $incomingDevice,
-            'is_cross_device' => $isCrossDevice,
             'content' => $content,
             'direction' => $fromMe ? 'out' : 'in',
             'type' => $messageType,

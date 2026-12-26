@@ -107,18 +107,11 @@ class ChatController extends Controller
                 $c->unread_count = Message::where('customer_id', $c->id)
                     ->whereNull('wa_group_id')
                     ->where('direction', 'in')
-                    ->where(function ($q) {
-                        $q->where('is_cross_device', false)->orWhereNull('is_cross_device');
-                    })
                     ->whereIn('status', ['unread', 'delivered'])
                     ->count();
                 
-                // Last message (personal only, exclude cross-device traffic)
-                $last_msg = Message::where('customer_id', $c->id)->whereNull('wa_group_id')
-                    ->where(function ($q) {
-                        $q->where('is_cross_device', false)->orWhereNull('is_cross_device');
-                    })
-                    ->orderBy('created_at', 'desc')->first();
+                // Last message (personal only)
+                $last_msg = Message::where('customer_id', $c->id)->whereNull('wa_group_id')->orderBy('created_at', 'desc')->first();
                 $c->last_message = $last_msg;
 
                 $customers[] = $c;
@@ -139,18 +132,11 @@ class ChatController extends Controller
                 $g->wa_number = $g->jid;
                 $g->unread_count = Message::where('wa_group_id', $g->id)
                     ->where('direction', 'in')
-                    ->where(function ($q) {
-                        $q->where('is_cross_device', false)->orWhereNull('is_cross_device');
-                    })
                     ->whereIn('status', ['unread', 'delivered'])
                     ->count();
                 
-                // Last message (exclude cross-device traffic)
-                $g->last_message = Message::where('wa_group_id', $g->id)
-                    ->where(function ($q) {
-                        $q->where('is_cross_device', false)->orWhereNull('is_cross_device');
-                    })
-                    ->orderBy('created_at', 'desc')->first();
+                // Last message
+                $g->last_message = Message::where('wa_group_id', $g->id)->orderBy('created_at', 'desc')->first();
                 $g->avatar_url = $this->resolveAvatarUrl($g->avatar);
                 $g->labels = [];
 
@@ -210,9 +196,6 @@ class ChatController extends Controller
             }
             $messages = Message::with(['replyMessage', 'customer', 'revisions'])
                 ->where('wa_group_id', $chat_id)
-                ->where(function ($q) {
-                    $q->where('is_cross_device', false)->orWhereNull('is_cross_device');
-                })
                 ->orderBy('created_at', 'desc')
                 ->limit($limit)
                 ->get()
@@ -235,9 +218,6 @@ class ChatController extends Controller
             $messages = Message::with(['replyMessage', 'customer', 'revisions'])
                 ->where('customer_id', $chat_id)
                 ->whereNull('wa_group_id')
-                ->where(function ($q) {
-                    $q->where('is_cross_device', false)->orWhereNull('is_cross_device');
-                })
                 ->orderBy('created_at', 'desc')
                 ->limit($limit)
                 ->get()
