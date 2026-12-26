@@ -92,6 +92,60 @@ class WaGateway
         return $this->postWithDevice($id, '/devices/' . $id . '/reconnect', []);
     }
 
+    /**
+     * Check whether a device identifier looks like a real WhatsApp JID/phone (contains digits)
+     * rather than a slot placeholder like "crm-session".
+     */
+    public function isUsableJid($value): bool
+    {
+        return !empty($value) && preg_match('/\d/', (string) $value) === 1;
+    }
+
+    /**
+     * Detect the connected WhatsApp JID/phone directly from GOWA API for the configured deviceId.
+     */
+    public function resolveConnectedJid($deviceId = null): ?string
+    {
+        $id = $deviceId ?: $this->deviceId;
+
+        try {
+            $statusRes = $this->handleResponse($this->getClient($id)->get($this->gatewayUrl . '/devices/' . $id . '/status'));
+            if ($statusRes['success'] && isset($statusRes['data'])) {
+                $results = $statusRes['data']['results'] ?? ($statusRes['data']['data']['results'] ?? ($statusRes['data']['data'] ?? []));
+                if (is_array($results)) {
+                    foreach (['jid', 'device_jid', 'phone', 'user', 'device_id'] as $key) {
+                        if (!empty($results[$key]) && $this->isUsableJid($results[$key])) {
+                            return (string) $results[$key];
+                        }
+                    }
+                }
+            }
+
+            // Fallback: inspect GET /devices list and match by device id/name
+            $devicesRes = $this->getDevices();
+            if ($devicesRes['success'] && isset($devicesRes['data'])) {
+                $items = $this->extractListItems($devicesRes['data']);
+                foreach ($items as $item) {
+                    if (!is_array($item)) {
+                        continue;
+                    }
+                    $itemId = $item['id'] ?? $item['device_id'] ?? $item['name'] ?? null;
+                    if ($itemId === $id || count($items) === 1) {
+                        foreach (['jid', 'device_jid', 'device', 'phone', 'phone_number'] as $key) {
+                            if (!empty($item[$key]) && $this->isUsableJid($item[$key])) {
+                                return (string) $item[$key];
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Failed resolving connected GOWA JID: ' . $e->getMessage());
+        }
+
+        return null;
+    }
+
     protected function getClient($targetDeviceId = null)
     {
         $device = $targetDeviceId ?: $this->deviceId;

@@ -599,9 +599,22 @@ class SettingController extends Controller
                 $isConnected = true;
             }
 
-            if (isset($results['device_id'])) {
+            $gw = app(\App\Services\WaGateway::class);
+            $detectedJid = null;
+            foreach (['jid', 'device_jid', 'phone', 'user', 'device_id'] as $key) {
+                if (!empty($results[$key]) && $gw->isUsableJid($results[$key])) {
+                    $detectedJid = (string) $results[$key];
+                    break;
+                }
+            }
+            if (!$detectedJid && $isConnected) {
+                $detectedJid = $gw->resolveConnectedJid($deviceId);
+            }
+            if ($detectedJid) {
+                $details['user'] = $detectedJid;
+                Setting::set('gowa_paired_jid', $detectedJid);
+            } elseif (isset($results['device_id'])) {
                 $details['user'] = $results['device_id'];
-                Setting::set('gowa_paired_jid', $results['device_id']);
             }
         }
 

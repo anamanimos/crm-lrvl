@@ -28,7 +28,16 @@ class PurgeCrossDeviceMessages extends Command
         $keep = array_values(array_unique(array_filter($keep)));
 
         if (empty($keep)) {
-            $this->error('Tidak ada device JID valid di settings (gowa_paired_jid / gowa_device_id). Set dulu nomor yang terpasang.');
+            $detected = app(\App\Services\WaGateway::class)->resolveConnectedJid($defaultDeviceId);
+            if ($detected) {
+                \App\Models\Setting::set('gowa_paired_jid', $detected);
+                $keep[] = $normalize($detected);
+                $this->info("Auto-detect Device terkoneksi dari GOWA: {$detected}");
+            }
+        }
+
+        if (empty($keep)) {
+            $this->error('Tidak ada device JID valid di settings (gowa_paired_jid / gowa_device_id) dan gagal auto-detect dari GOWA API.');
             return 1;
         }
 

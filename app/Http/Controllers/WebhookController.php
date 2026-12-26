@@ -103,11 +103,20 @@ class WebhookController extends Controller
             $isMine = ($pairedIsUsable && $cleanIncoming === $cleanPaired)
                 || ($defaultIsUsable && $cleanIncoming === $cleanDefault);
 
-            // Auto-bind: if we have no usable pairing yet, learn from this device.
+            // Auto-bind: if we have no usable pairing yet, try detecting from connected GOWA device first,
+            // otherwise learn from this incoming device.
             if (!$isMine && !$pairedIsUsable && !$defaultIsUsable) {
-                Setting::set('gowa_paired_jid', $incomingDevice);
-                $pairedJid = $incomingDevice;
-                $isMine = true;
+                $detected = app(\App\Services\WaGateway::class)->resolveConnectedJid($defaultDeviceId);
+                if ($detected) {
+                    Setting::set('gowa_paired_jid', $detected);
+                    $pairedJid = $detected;
+                    $cleanPaired = $normalizeDevice($detected);
+                    $isMine = ($cleanIncoming === $cleanPaired);
+                } else {
+                    Setting::set('gowa_paired_jid', $incomingDevice);
+                    $pairedJid = $incomingDevice;
+                    $isMine = true;
+                }
             }
 
             if (!$isMine) {
@@ -484,8 +493,9 @@ class WebhookController extends Controller
             $isConnected = false;
         }
 
-        if (!empty($data['device_id']) && $isConnected) {
-            Setting::set('gowa_paired_jid', $data['device_id']);
+        $candidateJid = $data['device_jid'] ?? ($data['payload']['device_jid'] ?? null) ?? ($data['device_id'] ?? null);
+        if (!empty($candidateJid) && $isConnected && preg_match('/\d/', (string) $candidateJid)) {
+            Setting::set('gowa_paired_jid', $candidateJid);
         }
 
         $details = [
