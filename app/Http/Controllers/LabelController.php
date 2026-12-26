@@ -39,7 +39,7 @@ class LabelController extends Controller
                     continue;
                 }
 
-                $waLabelId = $item['id'] ?? $item['label_id'] ?? null;
+                $waLabelId = $item['id'] ?? $item['label_id'] ?? $item['wa_label_id'] ?? null;
                 if (!$waLabelId) {
                     continue;
                 }
@@ -47,9 +47,9 @@ class LabelController extends Controller
                 $waLabelId = (string) $waLabelId;
                 $syncedWaIds[] = $waLabelId;
 
-                $name = $item['name'] ?? ('Label #' . $waLabelId);
-                $color = Label::colorFromIndex($item['color'] ?? null);
-                $orderIndex = (int) ($item['order_index'] ?? 0);
+                $name = $item['name'] ?? $item['label_name'] ?? $item['title'] ?? ('Label #' . $waLabelId);
+                $color = Label::colorFromIndex($item['color'] ?? $item['color_index'] ?? null);
+                $orderIndex = (int) ($item['order_index'] ?? $item['order'] ?? 0);
                 $predefinedId = isset($item['predefined_id']) ? (string) $item['predefined_id'] : null;
 
                 Label::updateOrCreate(

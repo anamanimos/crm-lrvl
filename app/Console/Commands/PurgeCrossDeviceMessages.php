@@ -9,7 +9,7 @@ class PurgeCrossDeviceMessages extends Command
 {
     protected $signature = 'wa:purge-cross-device {--dry-run} {--days=} {--use-logs}';
 
-    protected $description = 'Hapus pesan masuk yang tersimpan dari device/sesi WA lain (lintas device)';
+    protected $description = 'Hapus pesan masuk & keluar yang tersimpan dari device/sesi WA lain (lintas device)';
 
     public function handle()
     {
@@ -56,10 +56,9 @@ class PurgeCrossDeviceMessages extends Command
     protected function purgeUsingDeviceColumn(array $keep): int
     {
         $query = DB::table('messages')
-            ->where('direction', 'in')
             ->whereNotNull('device_id')
             ->where('device_id', 'REGEXP', '[0-9]')
-            ->whereNotIn(DB::raw("LOWER(REGEXP_REPLACE(device_id, '[^a-zA-Z0-9]', '', 'g'))"), $keep);
+            ->whereNotIn(DB::raw("LOWER(REGEXP_REPLACE(device_id, '[^a-zA-Z0-9]', ''))"), $keep);
 
         if ($this->option('days')) {
             $query->where('created_at', '>=', now()->subDays((int) $this->option('days')));
@@ -68,11 +67,15 @@ class PurgeCrossDeviceMessages extends Command
         $count = $query->count();
 
         if ($this->option('dry-run')) {
-            $this->info("Dry-run: {$count} pesan lintas device akan dihapus.");
+            $this->info("Dry-run: {$count} pesan lintas device (in & out) akan dihapus.");
             return 0;
         }
 
+        $affectedCustomers = (clone $query)->whereNotNull('customer_id')->distinct()->pluck('customer_id')->all();
+        $affectedGroups = (clone $query)->whereNotNull('wa_group_id')->distinct()->pluck('wa_group_id')->all();
+
         $deleted = $query->delete();
+        $this->cleanupOrphanChatTimestamps($affectedCustomers, $affectedGroups);
         $this->info("Berhasil menghapus {$deleted} pesan lintas device.");
 
         return 0;
@@ -90,7 +93,6 @@ class PurgeCrossDeviceMessages extends Command
 
         $query = DB::table('messages as m')
             ->join('webhook_logs as w', 'm.wa_message_id', '=', 'w.message_id')
-            ->where('m.direction', 'in')
             ->whereNotNull(DB::raw("JSON_EXTRACT(w.payload, '$.device_id')"))
             ->whereRaw("$normalizedDeviceExpr NOT IN ($placeholders)", $keep);
 
@@ -98,15 +100,14 @@ class PurgeCrossDeviceMessages extends Command
             $query->where('m.created_at', '>=', now()->subDays((int) $this->option('days')));
         }
 
-        $count = $query->count();
+        $count = (clone $query)->distinct()->count('m.id');
 
         if ($this->option('dry-run')) {
-            $this->info("Dry-run (via webhook_logs): {$count} pesan lintas device akan dihapus.");
+            $this->info("Dry-run (via webhook_logs): {$count} pesan lintas device (in & out) akan dihapus.");
 
             // Show device distribution for transparency
             $dist = DB::table('webhook_logs as w')
                 ->join('messages as m', 'm.wa_message_id', '=', 'w.message_id')
-                ->where('m.direction', 'in')
                 ->selectRaw("JSON_UNQUOTE(JSON_EXTRACT(w.payload, '$.device_id')) as device, COUNT(DISTINCT m.id) as cnt")
                 ->groupBy('device')
                 ->orderByDesc('cnt')
@@ -118,10 +119,57 @@ class PurgeCrossDeviceMessages extends Command
             return 0;
         }
 
-        $ids = $query->pluck('m.id')->all();
-        $deleted = DB::table('messages')->whereIn('id', $ids)->delete();
+        $ids = $query->distinct()->pluck('m.id')->all();
+        if (empty($ids)) {
+            $this->info('Berhasil menghapus 0 pesan lintas device (via webhook_logs).');
+            return 0;
+        }
+
+        $affectedCustomers = DB::table('messages')->whereIn('id', $ids)->whereNotNull('customer_id')->distinct()->pluck('customer_id')->all();
+        $affectedGroups = DB::table('messages')->whereIn('id', $ids)->whereNotNull('wa_group_id')->distinct()->pluck('wa_group_id')->all();
+
+        $deleted = 0;
+        foreach (array_chunk($ids, 500) as $chunk) {
+            $deleted += DB::table('messages')->whereIn('id', $chunk)->delete();
+        }
+
+        $this->cleanupOrphanChatTimestamps($affectedCustomers, $affectedGroups);
         $this->info("Berhasil menghapus {$deleted} pesan lintas device (via webhook_logs).");
 
         return 0;
+    }
+
+    /**
+     * Clear last_chat_at on customers/groups that have no remaining messages after purge.
+     */
+    protected function cleanupOrphanChatTimestamps(array $customerIds, array $groupIds): void
+    {
+        if (!empty($customerIds)) {
+            $emptyCustomers = DB::table('customers as c')
+                ->whereIn('c.id', $customerIds)
+                ->whereNotExists(function ($q) {
+                    $q->select(DB::raw(1))->from('messages as m')->whereColumn('m.customer_id', 'c.id');
+                })
+                ->pluck('c.id')
+                ->all();
+
+            if (!empty($emptyCustomers)) {
+                DB::table('customers')->whereIn('id', $emptyCustomers)->update(['last_chat_at' => null]);
+            }
+        }
+
+        if (!empty($groupIds)) {
+            $emptyGroups = DB::table('wa_groups as g')
+                ->whereIn('g.id', $groupIds)
+                ->whereNotExists(function ($q) {
+                    $q->select(DB::raw(1))->from('messages as m')->whereColumn('m.wa_group_id', 'g.id');
+                })
+                ->pluck('g.id')
+                ->all();
+
+            if (!empty($emptyGroups)) {
+                DB::table('wa_groups')->whereIn('id', $emptyGroups)->update(['last_chat_at' => null]);
+            }
+        }
     }
 }

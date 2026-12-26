@@ -44,12 +44,15 @@ class WaGateway
      */
     public function extractListItems(array $responseBody): array
     {
-        $rawResults = $responseBody['results'] ?? $responseBody['data'] ?? [];
+        $rawResults = $responseBody['results'] ?? $responseBody['data'] ?? $responseBody['labels'] ?? [];
         if (isset($rawResults['data']) && is_array($rawResults['data'])) {
             return $rawResults['data'];
         }
         if (isset($rawResults['items']) && is_array($rawResults['items'])) {
             return $rawResults['items'];
+        }
+        if (isset($rawResults['labels']) && is_array($rawResults['labels'])) {
+            return $rawResults['labels'];
         }
         if (is_array($rawResults) && array_is_list($rawResults)) {
             return $rawResults;
@@ -312,7 +315,11 @@ class WaGateway
 
     public function getLabels()
     {
-        return $this->get('/labels');
+        $res = $this->get('/labels');
+        if (!($res['success'] ?? false) && $this->isV10()) {
+            $res = $this->get('/devices/' . $this->deviceId . '/labels');
+        }
+        return $res;
     }
 
     public function setChatLabel($phone, $waLabelId, $labeled = true)

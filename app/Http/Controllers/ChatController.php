@@ -92,6 +92,10 @@ class ChatController extends Controller
                 });
             }
 
+            if (!$search) {
+                $query->whereHas('messages');
+            }
+
             $customer_list = $query->with(['labels', 'assignedUser'])
                 ->orderBy('last_chat_at', 'desc')
                 ->limit(100) // Fetch more for in-memory merging if needed
@@ -123,6 +127,8 @@ class ChatController extends Controller
             $group_query = WaGroup::query();
             if ($search) {
                 $group_query->where('name', 'like', "%$search%");
+            } else {
+                $group_query->whereHas('messages');
             }
             
             $group_list = $group_query->orderBy('last_chat_at', 'desc')->limit(50)->get();

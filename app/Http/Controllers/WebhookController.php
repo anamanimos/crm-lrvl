@@ -696,8 +696,36 @@ class WebhookController extends Controller
             return;
         }
 
-        // 1. Find or create the Label
+        // 1. Find or create the Label (and resolve real name from GOWA API if missing/placeholder)
         $label = Label::where('wa_label_id', (string) $labelId)->first();
+        if (!$label || str_starts_with((string) $label->name, 'Label #')) {
+            try {
+                $gw = app(\App\Services\WaGateway::class);
+                $res = $gw->getLabels();
+                if ($res['success'] ?? false) {
+                    foreach ($gw->extractListItems($res['data'] ?? []) as $item) {
+                        $itemId = (string) ($item['id'] ?? $item['label_id'] ?? $item['wa_label_id'] ?? '');
+                        if ($itemId === (string) $labelId) {
+                            $resolvedName = $item['name'] ?? $item['label_name'] ?? $item['title'] ?? ('Label #' . $labelId);
+                            $resolvedColor = Label::colorFromIndex($item['color'] ?? $item['color_index'] ?? null);
+                            $label = Label::updateOrCreate(
+                                ['wa_label_id' => (string) $labelId],
+                                [
+                                    'name' => $resolvedName,
+                                    'color' => $resolvedColor,
+                                    'is_active' => (bool) ($item['is_active'] ?? true),
+                                    'order_index' => (int) ($item['order_index'] ?? $item['order'] ?? 0),
+                                ]
+                            );
+                            break;
+                        }
+                    }
+                }
+            } catch (\Throwable $e) {
+                Log::warning('Failed resolving WA label name from API: ' . $e->getMessage());
+            }
+        }
+
         if (!$label) {
             $label = Label::create([
                 'wa_label_id' => (string) $labelId,
