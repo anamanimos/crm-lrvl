@@ -365,10 +365,28 @@ class WebhookController extends Controller
             if ($ts > 0) $waTimestamp = $ts;
         }
 
-        // 8. Save Message
+        // 8. Save Message (tag cross-device traffic so it can be hidden from /chat)
+        $defaultDeviceId = Setting::get('gowa_device_id', 'crm-session');
+        $incomingDevice = $data['device_id'] ?? ($data['payload']['device_id'] ?? null);
+        $pairedJid = Setting::get('gowa_paired_jid');
+
+        $normalizeDevice = function ($value) {
+            return strtolower(preg_replace('/[^a-z0-9]/i', '', (string) $value));
+        };
+
+        $isCrossDevice = false;
+        if ($incomingDevice && !empty($pairedJid)) {
+            $cleanIncoming = $normalizeDevice($incomingDevice);
+            $cleanPaired = $normalizeDevice($pairedJid);
+            $cleanDefault = $normalizeDevice($defaultDeviceId);
+            $isCrossDevice = ($cleanIncoming !== $cleanPaired) && (!empty($cleanDefault) && $cleanIncoming !== $cleanDefault);
+        }
+
         Message::create([
             'customer_id' => $customerId,
             'wa_group_id' => $waGroupId,
+            'device_id' => $incomingDevice,
+            'is_cross_device' => $isCrossDevice,
             'content' => $content,
             'direction' => $fromMe ? 'out' : 'in',
             'type' => $messageType,

@@ -103,15 +103,22 @@ class ChatController extends Controller
                 
                 $c->avatar_url = $this->resolveAvatarUrl($c->avatar);
 
-                // Unread count
+                // Unread count (exclude cross-device traffic)
                 $c->unread_count = Message::where('customer_id', $c->id)
                     ->whereNull('wa_group_id')
                     ->where('direction', 'in')
+                    ->where(function ($q) {
+                        $q->where('is_cross_device', false)->orWhereNull('is_cross_device');
+                    })
                     ->whereIn('status', ['unread', 'delivered'])
                     ->count();
                 
-                // Last message (personal only)
-                $last_msg = Message::where('customer_id', $c->id)->whereNull('wa_group_id')->orderBy('created_at', 'desc')->first();
+                // Last message (personal only, exclude cross-device traffic)
+                $last_msg = Message::where('customer_id', $c->id)->whereNull('wa_group_id')
+                    ->where(function ($q) {
+                        $q->where('is_cross_device', false)->orWhereNull('is_cross_device');
+                    })
+                    ->orderBy('created_at', 'desc')->first();
                 $c->last_message = $last_msg;
 
                 $customers[] = $c;
@@ -132,11 +139,18 @@ class ChatController extends Controller
                 $g->wa_number = $g->jid;
                 $g->unread_count = Message::where('wa_group_id', $g->id)
                     ->where('direction', 'in')
+                    ->where(function ($q) {
+                        $q->where('is_cross_device', false)->orWhereNull('is_cross_device');
+                    })
                     ->whereIn('status', ['unread', 'delivered'])
                     ->count();
                 
-                // Last message
-                $g->last_message = Message::where('wa_group_id', $g->id)->orderBy('created_at', 'desc')->first();
+                // Last message (exclude cross-device traffic)
+                $g->last_message = Message::where('wa_group_id', $g->id)
+                    ->where(function ($q) {
+                        $q->where('is_cross_device', false)->orWhereNull('is_cross_device');
+                    })
+                    ->orderBy('created_at', 'desc')->first();
                 $g->avatar_url = $this->resolveAvatarUrl($g->avatar);
                 $g->labels = [];
 
@@ -196,6 +210,9 @@ class ChatController extends Controller
             }
             $messages = Message::with(['replyMessage', 'customer', 'revisions'])
                 ->where('wa_group_id', $chat_id)
+                ->where(function ($q) {
+                    $q->where('is_cross_device', false)->orWhereNull('is_cross_device');
+                })
                 ->orderBy('created_at', 'desc')
                 ->limit($limit)
                 ->get()
@@ -218,6 +235,9 @@ class ChatController extends Controller
             $messages = Message::with(['replyMessage', 'customer', 'revisions'])
                 ->where('customer_id', $chat_id)
                 ->whereNull('wa_group_id')
+                ->where(function ($q) {
+                    $q->where('is_cross_device', false)->orWhereNull('is_cross_device');
+                })
                 ->orderBy('created_at', 'desc')
                 ->limit($limit)
                 ->get()
@@ -382,6 +402,13 @@ class ChatController extends Controller
         // DEBUG: Log gateway response to help identify messageId structure
         Log::info('WA Gateway Send Response: ', ['result' => $result]);
 
+        // Auto-pause chatbot session on human reply
+        if ($customer_id && \App\Models\Setting::get('chatbot_pause_on_human_reply', '1') === '1') {
+            \App\Models\ChatbotSession::where('customer_id', $customer_id)
+                ->where('is_active', true)
+                ->update(['is_active' => false]);
+        }
+
         $message = Message::create([
             'customer_id' => $customer_id,
             'wa_group_id' => $wa_group_id,
@@ -459,6 +486,13 @@ class ChatController extends Controller
 
         $result = $this->waGateway->sendImage($target_number, $filePath, $caption, $reply_message_id);
 
+        // Auto-pause chatbot session on human reply
+        if ($customer_id && \App\Models\Setting::get('chatbot_pause_on_human_reply', '1') === '1') {
+            \App\Models\ChatbotSession::where('customer_id', $customer_id)
+                ->where('is_active', true)
+                ->update(['is_active' => false]);
+        }
+
         $message = Message::create([
             'customer_id' => $customer_id,
             'wa_group_id' => $wa_group_id,
@@ -514,6 +548,13 @@ class ChatController extends Controller
         $mediaUrl = asset('uploads/chat/' . $filename);
 
         $result = $this->waGateway->sendDocument($target_number, $filePath, $filename, '', $reply_message_id);
+
+        // Auto-pause chatbot session on human reply
+        if ($customer_id && \App\Models\Setting::get('chatbot_pause_on_human_reply', '1') === '1') {
+            \App\Models\ChatbotSession::where('customer_id', $customer_id)
+                ->where('is_active', true)
+                ->update(['is_active' => false]);
+        }
 
         $message = Message::create([
             'customer_id' => $customer_id,
@@ -860,6 +901,13 @@ class ChatController extends Controller
                     'color' => $label->color,
                 ];
             }),
+            'bot' => [
+                'has_session' => (bool)$customer->chatbotSession,
+                'is_active' => $customer->chatbotSession ? (bool)$customer->chatbotSession->is_active : false,
+                'is_completed' => $customer->chatbotSession ? (bool)$customer->chatbotSession->is_completed : false,
+                'summary' => $customer->chatbotSession ? $customer->chatbotSession->summary_text : 'Belum ada data',
+                'collected_data' => $customer->chatbotSession ? $customer->chatbotSession->collected_data : null,
+            ],
         ];
 
         return response()->json(['success' => true, 'data' => $data]);
@@ -1199,6 +1247,47 @@ class ChatController extends Controller
                 'wa_number' => $customer->wa_number,
                 'type' => 'individual'
             ]
+        ]);
+    }
+
+    public function toggleBotStatus($customerId)
+    {
+        $session = \App\Models\ChatbotSession::firstOrCreate(
+            ['customer_id' => $customerId],
+            [
+                'is_active' => true,
+                'collected_data' => [
+                    'nama' => null,
+                    'produk' => null,
+                    'jumlah' => null,
+                    'desain' => null,
+                ],
+            ]
+        );
+
+        $session->is_active = !$session->is_active;
+        $session->save();
+
+        return response()->json([
+            'success' => true,
+            'is_active' => $session->is_active,
+            'message' => $session->is_active ? 'Bot diaktifkan untuk kontak ini.' : 'Bot dijeda untuk kontak ini.',
+            'summary' => $session->summary_text,
+            'collected_data' => $session->collected_data,
+        ]);
+    }
+
+    public function getBotStatus($customerId)
+    {
+        $session = \App\Models\ChatbotSession::where('customer_id', $customerId)->first();
+
+        return response()->json([
+            'success' => true,
+            'has_session' => (bool)$session,
+            'is_active' => $session ? (bool)$session->is_active : false,
+            'is_completed' => $session ? (bool)$session->is_completed : false,
+            'summary' => $session ? $session->summary_text : 'Belum ada data',
+            'collected_data' => $session ? $session->collected_data : null,
         ]);
     }
 }
