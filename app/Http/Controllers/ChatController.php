@@ -134,7 +134,7 @@ class ChatController extends Controller
         }
 
         $groups = [];
-        if ($filter_type === 'all' || $filter_type === 'groups') {
+        if (($filter_type === 'all' || $filter_type === 'groups') && empty($label_id) && empty($deal_stage_id)) {
             $group_query = WaGroup::query();
             if ($search) {
                 $group_query->where('name', 'like', "%$search%");
