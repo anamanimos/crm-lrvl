@@ -39,6 +39,17 @@ class ChatController extends Controller
             $selected_customer = Customer::where('wa_number', 'like', "%$phone_query%")->first();
         }
 
+        // Auto-sync labels from GOWA if any placeholder ("Label #...") exists or no WA labels synced yet
+        $hasPlaceholders = Label::whereNotNull('wa_label_id')->where('name', 'like', 'Label #%')->exists();
+        $hasAnyWaLabels = Label::whereNotNull('wa_label_id')->exists();
+        if ($hasPlaceholders || !$hasAnyWaLabels) {
+            try {
+                $this->waGateway->syncLabelsToDb();
+            } catch (\Throwable $e) {
+                Log::warning('Auto-sync WA labels failed in ChatController: ' . $e->getMessage());
+            }
+        }
+
         $labels = Label::whereNotNull('wa_label_id')->orderBy('order_index', 'asc')->orderBy('name', 'asc')->get();
         $deal_stages = DealStage::orderBy('sort_order')->get();
         $agents = User::whereHas('dbRole', function($q) {

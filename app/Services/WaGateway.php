@@ -313,13 +313,81 @@ class WaGateway
         ]);
     }
 
-    public function getLabels()
+    public function getLabels($params = [])
     {
-        $res = $this->get('/labels');
+        $res = $this->get('/labels', $params);
         if (!($res['success'] ?? false) && $this->isV10()) {
-            $res = $this->get('/devices/' . $this->deviceId . '/labels');
+            $res = $this->get('/devices/' . $this->deviceId . '/labels', $params);
         }
         return $res;
+    }
+
+    /**
+     * Fetch all labels from GOWA API and sync into local labels table.
+     * Removes stale/local-only labels that no longer exist on WhatsApp.
+     */
+    public function syncLabelsToDb(): array
+    {
+        $res = $this->getLabels(['limit' => 100]);
+        if (!($res['success'] ?? false)) {
+            return [
+                'success' => false,
+                'message' => $res['data']['message'] ?? $res['error'] ?? 'Gagal mengambil daftar label dari WhatsApp API.',
+            ];
+        }
+
+        $items = $this->extractListItems($res['data'] ?? []);
+        $syncedWaIds = [];
+
+        foreach ($items as $item) {
+            if (!is_array($item)) {
+                continue;
+            }
+
+            $waLabelId = $item['id'] ?? $item['label_id'] ?? $item['wa_label_id'] ?? null;
+            if (!$waLabelId) {
+                continue;
+            }
+
+            $waLabelId = (string) $waLabelId;
+            $syncedWaIds[] = $waLabelId;
+
+            $name = $item['name'] ?? $item['label_name'] ?? $item['title'] ?? ('Label #' . $waLabelId);
+            $color = \App\Models\Label::colorFromIndex($item['color'] ?? $item['color_index'] ?? null);
+            $orderIndex = (int) ($item['order_index'] ?? $item['order'] ?? 0);
+            $predefinedId = isset($item['predefined_id']) ? (string) $item['predefined_id'] : null;
+
+            \App\Models\Label::updateOrCreate(
+                ['wa_label_id' => $waLabelId],
+                [
+                    'name' => $name,
+                    'color' => $color,
+                    'is_active' => (bool) ($item['is_active'] ?? true),
+                    'order_index' => $orderIndex,
+                    'predefined_id' => $predefinedId,
+                ]
+            );
+        }
+
+        // Purge stale/local-only labels that are no longer on WhatsApp Business
+        $staleQuery = \App\Models\Label::where(function ($q) use ($syncedWaIds) {
+            $q->whereNull('wa_label_id');
+            if (!empty($syncedWaIds)) {
+                $q->orWhereNotIn('wa_label_id', $syncedWaIds);
+            }
+        });
+
+        $staleLabels = $staleQuery->get();
+        foreach ($staleLabels as $stale) {
+            $stale->customers()->detach();
+            $stale->delete();
+        }
+
+        return [
+            'success' => true,
+            'synced' => count($syncedWaIds),
+            'purged' => $staleLabels->count(),
+        ];
     }
 
     public function setChatLabel($phone, $waLabelId, $labeled = true)
