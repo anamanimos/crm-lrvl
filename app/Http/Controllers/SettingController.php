@@ -190,6 +190,11 @@ class SettingController extends Controller
             if (is_array($value)) {
                 $value = json_encode($value);
             }
+            // Never blank out the paired JID with an empty submission - it is
+            // auto-learned from the first valid webhook and must persist.
+            if ($key === 'gowa_paired_jid' && trim((string) $value) === '') {
+                continue;
+            }
             Setting::set($key, $value);
         }
 
