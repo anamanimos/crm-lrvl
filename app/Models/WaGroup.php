@@ -24,4 +24,9 @@ class WaGroup extends Model
             }
         });
     }
+
+    public function messages()
+    {
+        return $this->hasMany(Message::class, 'wa_group_id');
+    }
 }
