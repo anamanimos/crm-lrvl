@@ -80,16 +80,25 @@ class WebhookController extends Controller
         }
 
         // --- DEVICE ID FILTERING ---
-        $incomingDevice = $input['device_id'] ?? null;
+        $incomingDevice = $input['device_id'] ?? ($input['payload']['device_id'] ?? null);
+        $inputDeviceJid = $input['device_jid'] ?? ($input['payload']['device_jid'] ?? null) ?? ($input['to'] ?? null);
         $pairedJid = Setting::get('gowa_paired_jid');
-        $strictDeviceFilter = Setting::get('gowa_strict_device_filter', '0');
+        $strictDeviceFilter = Setting::get('gowa_strict_device_filter', '1');
+        $defaultDeviceId = Setting::get('gowa_device_id', 'crm-session');
 
         if ($incomingDevice && !empty($pairedJid) && $strictDeviceFilter === '1') {
-            // Clean both for comparison
-            $cleanIncoming = preg_replace('/[^0-9]/', '', $incomingDevice);
-            $cleanPaired = preg_replace('/[^0-9]/', '', $pairedJid);
-            
-            if ($cleanIncoming !== $cleanPaired) {
+            // Normalized comparison: strip non-alphanumeric so both numeric JIDs (v9) and
+            // string device IDs (v10) compare correctly (avoids "" === "" false match).
+            $normalize = function ($value) {
+                return strtolower(preg_replace('/[^a-z0-9]/i', '', (string) $value));
+            };
+
+            $cleanIncoming = $normalize($incomingDevice);
+            $cleanPaired = $normalize($pairedJid);
+            $cleanDefault = $normalize($defaultDeviceId);
+
+            $matchesDefault = !empty($cleanDefault) && $cleanIncoming === $cleanDefault;
+            if ($cleanIncoming !== $cleanPaired && !$matchesDefault) {
                 $log->update(['error_message' => 'Ignored cross-device traffic: ' . $incomingDevice]);
                 return response()->json(['success' => true, 'message' => 'Ignored cross-device traffic']);
             }
