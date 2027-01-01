@@ -92,30 +92,37 @@ class WebhookController extends Controller
 
         if ($incomingDevice && $strictDeviceFilter === '1') {
             $cleanIncoming = $normalizeDevice($incomingDevice);
+            $cleanIncomingJid = $normalizeDevice($inputDeviceJid);
             $cleanPaired = $normalizeDevice($pairedJid);
             $cleanDefault = $normalizeDevice($defaultDeviceId);
 
-            // A pairing value is usable only if it actually looks like a device JID
-            // (contains digits) - 'crm-session' etc. are placeholders, not real devices.
+            // A pairing value is usable as a phone JID only if it contains digits
+            // ('crm-session' etc. are slot IDs, not phone JIDs).
             $pairedIsUsable = !empty($cleanPaired) && preg_match('/\d/', $pairedJid);
-            $defaultIsUsable = !empty($cleanDefault) && preg_match('/\d/', $defaultDeviceId);
 
-            $isMine = ($pairedIsUsable && $cleanIncoming === $cleanPaired)
-                || ($defaultIsUsable && $cleanIncoming === $cleanDefault);
+            // Match either:
+            // 1. Incoming device_id or device_jid matches the paired phone JID (v9 & v10)
+            // 2. Incoming device_id matches the configured GOWA slot ID (v10 sends slot name in device_id and phone in device_jid)
+            $matchesPaired = $pairedIsUsable && (
+                $cleanIncoming === $cleanPaired ||
+                (!empty($cleanIncomingJid) && $cleanIncomingJid === $cleanPaired)
+            );
+            $matchesSlot = !empty($cleanDefault) && $cleanIncoming === $cleanDefault && (
+                !$pairedIsUsable || empty($cleanIncomingJid) || $cleanIncomingJid === $cleanPaired
+            );
+
+            $isMine = $matchesPaired || $matchesSlot;
 
             // Auto-bind: if we have no usable pairing yet, try detecting from connected GOWA device first,
-            // otherwise learn from this incoming device.
-            if (!$isMine && !$pairedIsUsable && !$defaultIsUsable) {
+            // otherwise learn from device_jid (preferred) or device_id.
+            if (!$isMine && !$pairedIsUsable) {
                 $detected = app(\App\Services\WaGateway::class)->resolveConnectedJid($defaultDeviceId);
-                if ($detected) {
-                    Setting::set('gowa_paired_jid', $detected);
-                    $pairedJid = $detected;
-                    $cleanPaired = $normalizeDevice($detected);
-                    $isMine = ($cleanIncoming === $cleanPaired);
-                } else {
-                    Setting::set('gowa_paired_jid', $incomingDevice);
-                    $pairedJid = $incomingDevice;
-                    $isMine = true;
+                $bindTarget = $detected ?: ($inputDeviceJid && preg_match('/\d/', (string) $inputDeviceJid) ? $inputDeviceJid : $incomingDevice);
+                if ($bindTarget) {
+                    Setting::set('gowa_paired_jid', $bindTarget);
+                    $pairedJid = $bindTarget;
+                    $cleanPaired = $normalizeDevice($bindTarget);
+                    $isMine = ($cleanIncoming === $cleanPaired) || ($cleanIncomingJid === $cleanPaired) || ($cleanIncoming === $cleanDefault);
                 }
             }
 

@@ -508,9 +508,10 @@ class ReportController extends Controller
             $dayStart = $current->copy()->startOfDay();
             $dayEnd = $current->copy()->endOfDay();
 
-            // Get unique customers who sent a message on this specific day
+            // Get unique customers who sent a message on this specific day (exclude group messages where customer_id is null)
             $customersChattedIn = Message::whereBetween('created_at', [$dayStart, $dayEnd])
                 ->where('direction', 'in')
+                ->whereNotNull('customer_id')
                 ->pluck('customer_id')
                 ->unique();
 
